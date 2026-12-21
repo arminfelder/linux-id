@@ -2,9 +2,10 @@ package ctap2
 
 // CTAP2 command codes (first byte of CmdCbor payload).
 const (
-	CmdMakeCredential = 0x01
-	CmdGetAssertion   = 0x02
-	CmdGetInfo        = 0x04
+	CmdMakeCredential   = 0x01
+	CmdGetAssertion     = 0x02
+	CmdGetInfo          = 0x04
+	CmdGetNextAssertion = 0x08
 )
 
 // CTAP2 status codes (first byte of CmdCbor response).
