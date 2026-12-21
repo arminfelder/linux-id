@@ -72,32 +72,18 @@ func (t *SoftToken) Run(ctx context.Context) {
 	pktChan := make(chan Packet)
 	go parsePackets(ctx, t.evtChan, pktChan)
 
-	for {
-		var (
-			innerMsg  []byte
-			needSize  uint16
-			reqChanID uint32
-			cmd       CmdType
-		)
-
-		for pkt := range pktChan {
-			if pkt.IsInitial {
-				if len(innerMsg) > 0 {
-					log.Print("new initial packet while pending packets still exist")
-					innerMsg = make([]byte, 0)
-					needSize = 0
-				}
-				needSize = pkt.TotalSize
-				reqChanID = pkt.ChannelID
-				cmd = pkt.Command
-			}
-			innerMsg = append(innerMsg, pkt.Data...)
-			if len(innerMsg) >= int(needSize) {
-				break
-			}
+	asm := assembler{allocated: channels}
+	for pkt := range pktChan {
+		msg, errCode := asm.add(pkt)
+		if errCode != 0 {
+			log.Printf("CTAPHID error 0x%02x on channel 0x%08x", errCode, pkt.ChannelID)
+			writeRespose(t.device, pkt.ChannelID, CmdError, []byte{errCode}, 0)
+			continue
 		}
-
-		innerMsg = innerMsg[:int(needSize)]
+		if msg == nil {
+			continue
+		}
+		innerMsg, reqChanID, cmd := msg.data, msg.chanID, msg.cmd
 
 		switch cmd {
 		case CmdInit:
@@ -144,7 +130,7 @@ func (t *SoftToken) Run(ctx context.Context) {
 			}
 		default:
 			log.Printf("unsuppoted cmd: %s %d", cmd, cmd)
-			writeRespose(t.device, reqChanID, cmd, nil, swInsNotSupported)
+			writeRespose(t.device, reqChanID, CmdError, []byte{errInvalidCmd}, 0)
 		}
 	}
 }
@@ -183,8 +169,6 @@ const (
 	lockCapability     = 0x02
 	cborCapability     = 0x04
 	nmsgCapability     = 0x08
-
-	swInsNotSupported = 0x6D00 // The Instruction of the request is not supported
 )
 
 type CmdType uint8
