@@ -50,6 +50,9 @@ type AuthEvent struct {
 	Req     *fidoauth.AuthenticatorRequest
 	RawCbor []byte // non-nil iff this is a CTAP2 (CmdCbor) event
 	Error   error
+
+	// Canceled closes when the client cancels this CTAP2 request. It is nil for U2F.
+	Canceled <-chan struct{}
 }
 
 func (t *SoftToken) Events() chan AuthEvent {
@@ -57,6 +60,8 @@ func (t *SoftToken) Events() chan AuthEvent {
 }
 
 func (t *SoftToken) Run(ctx context.Context) {
+	var cancelable cancelableRequest
+
 	channels := make(map[uint32]bool)
 	allocateChan := func() (uint32, bool) {
 		for k := uint32(1); k < (1<<32)-1; k++ {
@@ -137,11 +142,15 @@ func (t *SoftToken) Run(ctx context.Context) {
 				cbor = []byte{}
 			}
 			evt := AuthEvent{chanID: reqChanID, cmd: cmd, RawCbor: cbor}
+			evt.Canceled = cancelable.start(reqChanID)
 			select {
 			case t.authEvent <- evt:
 			case <-ctx.Done():
 				return
 			}
+		case CmdCancel:
+			// CANCEL has no reply. The handler of the canceled request replies.
+			cancelable.cancel(reqChanID)
 		default:
 			log.Printf("unsuppoted cmd: %s %d", cmd, cmd)
 			writeRespose(t.device, reqChanID, cmd, nil, swInsNotSupported)
@@ -164,6 +173,7 @@ const (
 	CmdInit      CmdType = 0x06 // Channel initialization
 	CmdWink      CmdType = 0x08 // Send device identification wink
 	CmdCbor      CmdType = 0x10 // Send encapsulated CTAP CBOR
+	CmdCancel    CmdType = 0x11 // Cancel the pending CTAP CBOR request
 	CmdKeepalive CmdType = 0x3b // Processing status while a request is pending
 	CmdSync      CmdType = 0x3c // Protocol resync command
 	CmdError     CmdType = 0x3f // Error response
@@ -211,6 +221,8 @@ func (c CmdType) String() string {
 		return "CmdError"
 	case CmdCbor:
 		return "CmdCbor"
+	case CmdCancel:
+		return "CmdCancel"
 	}
 
 	if c >= vendorSpecificFirstCmd && c <= vendorSpecificLastCmd {
