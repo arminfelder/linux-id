@@ -37,8 +37,13 @@ func New(ctx context.Context, name string) (*SoftToken, error) {
 	return &t, nil
 }
 
+// eventWriter is the part of *uhid.Device that sends frames to the client.
+type eventWriter interface {
+	WriteEvent(i interface{}) error
+}
+
 type SoftToken struct {
-	device    *uhid.Device
+	device    eventWriter
 	evtChan   chan uhid.Event
 	authEvent chan AuthEvent
 }
@@ -115,6 +120,11 @@ func (t *SoftToken) Run(ctx context.Context) {
 			if err != nil {
 				log.Printf("Write Init resp err: %s", err)
 				continue
+			}
+		case CmdPing:
+			err := writeRespose(t.device, reqChanID, CmdPing, innerMsg, 0)
+			if err != nil {
+				log.Printf("Write Ping resp err: %s", err)
 			}
 		case CmdMsg:
 			req, err := fidoauth.DecodeAuthenticatorRequest(innerMsg)
@@ -472,7 +482,7 @@ func (t *SoftToken) WriteKeepalive(evt AuthEvent, status byte) error {
 	return writeRespose(t.device, evt.chanID, CmdKeepalive, []byte{status}, 0)
 }
 
-func writeRespose(d *uhid.Device, chanID uint32, cmd CmdType, data []byte, status uint16) error {
+func writeRespose(d eventWriter, chanID uint32, cmd CmdType, data []byte, status uint16) error {
 
 	initial := true
 	pktSize := initialPacketDataLen
@@ -485,7 +495,8 @@ func writeRespose(d *uhid.Device, chanID uint32, cmd CmdType, data []byte, statu
 
 	totalSize := uint16(len(data))
 	var seqNo uint8
-	for len(data) > 0 {
+	// An empty payload also needs its initial frame. A PING can have no data.
+	for initial || len(data) > 0 {
 		sliceSize := pktSize
 		if len(data) < sliceSize {
 			sliceSize = len(data)
