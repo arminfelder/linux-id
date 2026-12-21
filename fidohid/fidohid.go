@@ -72,7 +72,7 @@ func (t *SoftToken) Run(ctx context.Context) {
 	pktChan := make(chan Packet)
 	go parsePackets(ctx, t.evtChan, pktChan)
 
-	asm := assembler{}
+	asm := assembler{allocated: channels}
 	for pkt := range pktChan {
 		msg, errCode := asm.add(pkt)
 		if errCode != 0 {
@@ -130,7 +130,7 @@ func (t *SoftToken) Run(ctx context.Context) {
 			}
 		default:
 			log.Printf("unsuppoted cmd: %s %d", cmd, cmd)
-			writeRespose(t.device, reqChanID, cmd, nil, swInsNotSupported)
+			writeRespose(t.device, reqChanID, CmdError, []byte{errInvalidCmd}, 0)
 		}
 	}
 }
@@ -169,8 +169,6 @@ const (
 	lockCapability     = 0x02
 	cborCapability     = 0x04
 	nmsgCapability     = 0x08
-
-	swInsNotSupported = 0x6D00 // The Instruction of the request is not supported
 )
 
 type CmdType uint8

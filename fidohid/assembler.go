@@ -4,8 +4,13 @@ import "log"
 
 // CTAPHID_ERROR codes (CTAP 2.1 11.2.9.1.6).
 const (
-	errInvalidSeq = 0x04
+	errInvalidCmd     = 0x01
+	errInvalidSeq     = 0x04
+	errInvalidChannel = 0x0b
 )
+
+// broadcastChannel is only for CTAPHID_INIT, when the client has no channel.
+const broadcastChannel uint32 = 0xffffffff
 
 type message struct {
 	chanID uint32
@@ -15,9 +20,10 @@ type message struct {
 
 // assembler joins the frames of one request.
 type assembler struct {
-	pending *message // nil when no request is in progress
-	size    int
-	nextSeq byte
+	allocated map[uint32]bool // Run adds each channel that it allocates
+	pending   *message        // nil when no request is in progress
+	size      int
+	nextSeq   byte
 }
 
 // add returns the message when pkt completes it.
@@ -30,6 +36,9 @@ func (a *assembler) add(pkt Packet) (msg *message, errCode byte) {
 }
 
 func (a *assembler) start(pkt Packet) (*message, byte) {
+	if !a.channelAllowed(pkt) {
+		return nil, errInvalidChannel
+	}
 	if a.pending != nil {
 		log.Print("new initial packet while pending packets still exist")
 	}
@@ -37,6 +46,13 @@ func (a *assembler) start(pkt Packet) (*message, byte) {
 	a.size = int(pkt.TotalSize)
 	a.nextSeq = 0
 	return a.takeIfComplete(), 0
+}
+
+func (a *assembler) channelAllowed(pkt Packet) bool {
+	if pkt.ChannelID == broadcastChannel {
+		return pkt.Command == CmdInit
+	}
+	return a.allocated[pkt.ChannelID]
 }
 
 func (a *assembler) extend(pkt Packet) (*message, byte) {

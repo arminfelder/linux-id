@@ -22,7 +22,7 @@ func contFrame(chanID uint32, seq byte) Packet {
 }
 
 func newTestAssembler() *assembler {
-	return &assembler{}
+	return &assembler{allocated: map[uint32]bool{testChan: true}}
 }
 
 func mustWait(t *testing.T, a *assembler, pkt Packet) {
@@ -72,5 +72,43 @@ func TestAssembler_IgnoresContinuationFromOtherChannel(t *testing.T) {
 
 	if msg, _ := a.add(contFrame(testChan, 0)); msg == nil {
 		t.Error("the frame from the other channel changed the request")
+	}
+}
+
+func TestAssembler_ChecksChannel(t *testing.T) {
+	tests := []struct {
+		name   string
+		chanID uint32
+		cmd    CmdType
+		want   byte
+	}{
+		{"allocated", testChan, CmdCbor, 0},
+		{"not allocated", testChan + 1, CmdCbor, errInvalidChannel},
+		{"init on not allocated", testChan + 1, CmdInit, errInvalidChannel},
+		{"init on broadcast", broadcastChannel, CmdInit, 0},
+		{"other command on broadcast", broadcastChannel, CmdCbor, errInvalidChannel},
+		{"reserved channel 0", 0, CmdCbor, errInvalidChannel},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			msg, errCode := newTestAssembler().add(initialFrame(tt.chanID, tt.cmd, 8))
+			if errCode != tt.want {
+				t.Errorf("error = 0x%02x, want 0x%02x", errCode, tt.want)
+			}
+			if accepted := msg != nil; accepted != (tt.want == 0) {
+				t.Errorf("accepted = %v", accepted)
+			}
+		})
+	}
+}
+
+func TestAssembler_ForeignRequestKeepsPendingRequest(t *testing.T) {
+	a := newTestAssembler()
+	mustWait(t, a, initialFrame(testChan, CmdCbor, initialPacketDataLen+1))
+	if _, errCode := a.add(initialFrame(testChan+1, CmdCbor, 1)); errCode != errInvalidChannel {
+		t.Fatalf("error = 0x%02x, want ERR_INVALID_CHANNEL", errCode)
+	}
+	if msg, _ := a.add(contFrame(testChan, 0)); msg == nil {
+		t.Error("the pending request was lost")
 	}
 }
