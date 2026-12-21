@@ -15,6 +15,7 @@ const (
 	StatusUnsupportedAlg      = byte(0x26)
 	StatusOperationDenied     = byte(0x27)
 	StatusInvalidOption       = byte(0x2C) // uv=true but authenticator cannot verify identity
+	StatusKeepaliveCancel     = byte(0x2D) // the client sent CTAPHID_CANCEL
 	StatusNoCredentials       = byte(0x2E)
 	StatusUserActionTimeout   = byte(0x2F) // CTAP 2.1 §8.2 / FIDO_ERR_USER_ACTION_TIMEOUT
 	StatusNotAllowed          = byte(0x30)

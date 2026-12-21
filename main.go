@@ -696,6 +696,9 @@ func (s *server) handleMakeCredential(ctx context.Context, token tokenResponder,
 				token.WriteCtap2Response(ctx, evt, statusForFailure(result), nil)
 				return
 			}
+		case <-evt.Canceled:
+			token.WriteCtap2Response(ctx, evt, ctap2.StatusKeepaliveCancel, nil)
+			return
 		case <-childCtx.Done():
 			token.WriteCtap2Response(ctx, evt, ctap2.StatusUserActionTimeout, nil)
 			return
@@ -867,6 +870,9 @@ func (s *server) handleGetAssertion(ctx context.Context, token tokenResponder, e
 			token.WriteCtap2Response(ctx, evt, statusForFailure(result), nil)
 			return
 		}
+	case <-evt.Canceled:
+		token.WriteCtap2Response(ctx, evt, ctap2.StatusKeepaliveCancel, nil)
+		return
 	case <-childCtx.Done():
 		token.WriteCtap2Response(ctx, evt, ctap2.StatusUserActionTimeout, nil)
 		return
