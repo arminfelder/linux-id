@@ -223,6 +223,7 @@ type server struct {
 	verifier UserVerifier   // CTAP2 — configured via --auth flag
 	signer   Signer
 	cs       *ctap2.CredStore
+	next     *nextAssertions // nil when GetNextAssertion is not permitted
 }
 
 type Signer interface {
@@ -537,6 +538,9 @@ func (s *server) handleCtap2(ctx context.Context, token tokenResponder, evt fido
 		return
 	}
 	cmd, payload := evt.RawCbor[0], evt.RawCbor[1:]
+	if cmd != ctap2.CmdGetNextAssertion {
+		s.next = nil
+	}
 	switch cmd {
 	case ctap2.CmdGetInfo:
 		s.handleGetInfo(ctx, token, evt)
@@ -548,6 +552,10 @@ func (s *server) handleCtap2(ctx context.Context, token tokenResponder, evt fido
 		kt, halt := withKeepalive(token, evt)
 		defer halt()
 		s.handleGetAssertion(ctx, kt, evt, payload)
+	case ctap2.CmdGetNextAssertion:
+		kt, halt := withKeepalive(token, evt)
+		defer halt()
+		s.handleGetNextAssertion(ctx, kt, evt)
 	default:
 		log.Printf("unsupported CTAP2 cmd 0x%02x", cmd)
 		token.WriteCtap2Response(ctx, evt, ctap2.StatusNotAllowed, nil)
@@ -820,6 +828,7 @@ func (s *server) handleGetAssertion(ctx context.Context, token tokenResponder, e
 	// Resolve credential: allowList takes priority over resident credentials.
 	var keyHandle []byte
 	var storedCred *ctap2.StoredCredential
+	var olderCreds []ctap2.StoredCredential
 	if len(req.AllowList) > 0 {
 		// Validate the key handle before prompting the user.
 		dummySig := sha256.Sum256([]byte("meticulously-Bacardi"))
@@ -846,8 +855,9 @@ func (s *server) handleGetAssertion(ctx context.Context, token tokenResponder, e
 			token.WriteCtap2Response(ctx, evt, ctap2.StatusNoCredentials, nil)
 			return
 		}
-		storedCred = &creds[0]
+		storedCred = &creds[len(creds)-1]
 		keyHandle = storedCred.CredID
+		olderCreds = creds[:len(creds)-1]
 	}
 
 	resultCh, err := s.verifier.VerifyUser("FIDO2 Authenticate: " + req.RPID)
@@ -872,11 +882,19 @@ func (s *server) handleGetAssertion(ctx context.Context, token tokenResponder, e
 		return
 	}
 
-	encoded, err := s.signAssertion(rpIdHash, req.ClientDataHash, keyHandle, storedCred)
+	encoded, err := s.signAssertion(rpIdHash, req.ClientDataHash, keyHandle, storedCred, len(olderCreds)+1)
 	if err != nil {
 		log.Printf("GetAssertion err: %s", err)
 		token.WriteCtap2Response(ctx, evt, ctap2.StatusOperationDenied, nil)
 		return
+	}
+	if len(olderCreds) > 0 {
+		s.next = &nextAssertions{
+			creds:          olderCreds,
+			rpIdHash:       rpIdHash,
+			clientDataHash: req.ClientDataHash,
+			expires:        time.Now().Add(nextAssertionTTL),
+		}
 	}
 
 	log.Printf("GetAssertion ok: rp=%s", req.RPID)
@@ -885,7 +903,8 @@ func (s *server) handleGetAssertion(ctx context.Context, token tokenResponder, e
 
 // signAssertion returns the encoded GetAssertion response.
 // storedCred is nil if the credential came from the allowList.
-func (s *server) signAssertion(rpIdHash [32]byte, clientDataHash, keyHandle []byte, storedCred *ctap2.StoredCredential) ([]byte, error) {
+// The response contains credCount only if it is more than 1.
+func (s *server) signAssertion(rpIdHash [32]byte, clientDataHash, keyHandle []byte, storedCred *ctap2.StoredCredential, credCount int) ([]byte, error) {
 	// authenticatorData: rpIdHash(32) | flags(1) | signCount(4)
 	// UV flag is set only when the verifier actually verified the user's identity.
 	authFlags := ctap2.AuthFlagUP
@@ -921,6 +940,9 @@ func (s *server) signAssertion(rpIdHash [32]byte, clientDataHash, keyHandle []by
 			"name":        storedCred.UserName,
 			"displayName": storedCred.DisplayName,
 		}
+	}
+	if credCount > 1 {
+		response[5] = credCount
 	}
 	return ctap2Enc.Marshal(response)
 }
