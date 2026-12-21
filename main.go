@@ -872,6 +872,20 @@ func (s *server) handleGetAssertion(ctx context.Context, token tokenResponder, e
 		return
 	}
 
+	encoded, err := s.signAssertion(rpIdHash, req.ClientDataHash, keyHandle, storedCred)
+	if err != nil {
+		log.Printf("GetAssertion err: %s", err)
+		token.WriteCtap2Response(ctx, evt, ctap2.StatusOperationDenied, nil)
+		return
+	}
+
+	log.Printf("GetAssertion ok: rp=%s", req.RPID)
+	token.WriteCtap2Response(ctx, evt, ctap2.StatusOK, encoded)
+}
+
+// signAssertion returns the encoded GetAssertion response.
+// storedCred is nil if the credential came from the allowList.
+func (s *server) signAssertion(rpIdHash [32]byte, clientDataHash, keyHandle []byte, storedCred *ctap2.StoredCredential) ([]byte, error) {
 	// authenticatorData: rpIdHash(32) | flags(1) | signCount(4)
 	// UV flag is set only when the verifier actually verified the user's identity.
 	authFlags := ctap2.AuthFlagUP
@@ -886,16 +900,14 @@ func (s *server) handleGetAssertion(ctx context.Context, token tokenResponder, e
 	authDataBytes := authDataBuf.Bytes()
 
 	// Sign sha256(authData || clientDataHash) per WebAuthn §7.2.
-	toSign := make([]byte, len(authDataBytes)+len(req.ClientDataHash))
+	toSign := make([]byte, len(authDataBytes)+len(clientDataHash))
 	copy(toSign, authDataBytes)
-	copy(toSign[len(authDataBytes):], req.ClientDataHash)
+	copy(toSign[len(authDataBytes):], clientDataHash)
 	digest := sha256.Sum256(toSign)
 
 	sig, err := s.signer.SignASN1(keyHandle, rpIdHash[:], digest[:])
 	if err != nil {
-		log.Printf("GetAssertion sign err: %s", err)
-		token.WriteCtap2Response(ctx, evt, ctap2.StatusOperationDenied, nil)
-		return
+		return nil, fmt.Errorf("sign: %w", err)
 	}
 
 	response := map[int]interface{}{
@@ -910,13 +922,5 @@ func (s *server) handleGetAssertion(ctx context.Context, token tokenResponder, e
 			"displayName": storedCred.DisplayName,
 		}
 	}
-	encoded, err := ctap2Enc.Marshal(response)
-	if err != nil {
-		log.Printf("GetAssertion response marshal err: %s", err)
-		token.WriteCtap2Response(ctx, evt, ctap2.StatusOperationDenied, nil)
-		return
-	}
-
-	log.Printf("GetAssertion ok: rp=%s", req.RPID)
-	token.WriteCtap2Response(ctx, evt, ctap2.StatusOK, encoded)
+	return ctap2Enc.Marshal(response)
 }
