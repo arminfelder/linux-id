@@ -70,13 +70,8 @@ func DecodeAuthenticatorRequest(raw []byte) (*AuthenticatorRequest, error) {
 			return nil, fmt.Errorf("authenticate request too small: %d", len(req.Data))
 		}
 
+		// The caller must reject an unknown Ctrl value, because the client needs a status word.
 		auth.Ctrl = AuthCtrl(req.Param1)
-
-		switch auth.Ctrl {
-		case CtrlCheckOnly, CtrlEnforeUserPresenceAndSign, CtrlDontEnforeUserPresenceAndSign:
-		default:
-			return nil, fmt.Errorf("unknown ctrl type: %02x", auth.Ctrl)
-		}
 
 		data := req.Data
 		copy(auth.ChallengeParam[:], data[:32])

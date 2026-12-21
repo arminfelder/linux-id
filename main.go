@@ -291,7 +291,9 @@ func (s *server) run() {
 		}
 
 		if evt.Error != nil {
+			// Each decode error is a length error.
 			log.Printf("got token error: %s", evt.Error)
+			token.WriteResponse(ctx, evt, nil, statuscode.WrongLength)
 			continue
 		}
 
